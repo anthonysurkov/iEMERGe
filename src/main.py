@@ -19,7 +19,6 @@ from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 
 from .config import EMERGeModelHyperparams
 from .model import configure_model
@@ -27,7 +26,8 @@ from .truth import EMERGeDataset, make_splits, make_stratified_kfolds
 from .train import train
 from .eval import evaluate, save_predictions
 from .attr import attribute
-from .figs import plot_global_attr
+from .figures.figs import plot_global_attr
+from .figures.style import save_fig
 from .clust import cluster
 
 if not __package__:
@@ -122,9 +122,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         hypothetical=result.hypothetical
     )
 
-    fig = plot_global_attr(result)
-    fig.savefig(outdir / "global_attr.png", dpi=300)
-    plt.close(fig)
+    save_fig(plot_global_attr(result), outdir / "global_attr.png")
 
     if args.through == "clust":
 

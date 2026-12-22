@@ -80,7 +80,7 @@ def validate_one_epoch(
                 batch["n"],
                 forward.get("pi"),
                 forward.get("component_mu", forward["mu"]),
-                forward.get["phi"],
+                forward.get("phi"),
                 log_binom=batch["log_binom"]
             )
             if not torch.isfinite(loss).item():
@@ -140,7 +140,7 @@ def train_one_epoch(
             batch["n"],
             forward.get("pi"),
             forward.get("component_mu", forward["mu"]),
-            forward.get["phi"],
+            forward.get("phi"),
             sample_weight=batch.get("loss_weight"),
             log_binom=batch["log_binom"]
         )
@@ -276,9 +276,10 @@ def train_job(
     set_seed(parameters.seed)
     sequence_length = data.sequences.shape[1]
 
+    device = get_device()
     model = build_model(
         parameters.model_spec, sequence_length
-    ).to(get_device())
+    ).to(device)
 
     optimizer = torch.optim.Adam(
         model.parameters(),
@@ -291,13 +292,15 @@ def train_job(
         batch_size=parameters.train_batch_size,
         shuffle=True,
         alpha=parameters.alpha,
-        seed=parameters.seed
+        seed=parameters.seed,
+        device=device
     )
 
     validator = make_loader(
         data,
         split.val_idx,
-        batch_size=parameters.val_batch_size
+        batch_size=parameters.val_batch_size,
+        device=device
     )
 
     return train_one_fold(

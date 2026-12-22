@@ -23,7 +23,7 @@ class ModelSpec:
     likelihood: str = "betabinom"
     conv_layers: tuple[tuple[int, int], ...] = ((32, 4), (128, 4))
     hidden_size: int = 32
-    phi_init: float = 1.0 # population concentration parameter
+    phi_init: float | None = 1.0 # population concentration parameter
     # dispersion = 1 / (1+phi)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,7 +44,7 @@ class EMERGeModelHyperparams:
 
     # Training
     max_epochs: int = 10000
-    patience: int = 5
+    patience: int = 25
     min_delta: float = 1e-4
     learning_rate: float = 1e-3
     train_batch_size: int = 1024

@@ -103,43 +103,91 @@ class EMERGeDataset(torch.utils.data.Dataset):
             "log_binom": self.log_binom[index]
         }
 
+class TensorBatchLoader:
+    """Iterates over a dataset partition by slicing precomputed tensors."""
+    def __init__(
+        self,
+        data: EMERGeDataset,
+        indices: npt.NDArray[np.int64],
+        batch_size: int,
+        shuffle: bool = False,
+        alpha: float | None = None,
+        seed: int = 42,
+        device: torch.device | None = None
+    ) -> None:
+        idx = torch.as_tensor(indices, dtype=torch.long)
+        move = (lambda t: t.to(device)) if device is not None else (lambda t: t)
+        self.row_idx = move(idx)
+        self.sequence = move(data.sequences[idx])
+        self.n = move(data.n[idx])
+        self.k = move(data.k[idx])
+        self.mle = move(data.mle[idx])
+        self.log_binom = move(data.log_binom[idx])
+        self.loss_weight = (
+            move(torch.from_numpy(
+                frequency_tempered_weights(
+                    data.df["mle"].iloc[indices], alpha=alpha
+                )
+            ))
+            if alpha is not None else None
+        )
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.device = device
+        self.generator = torch.Generator().manual_seed(seed)
+
+    def __len__(self) -> int:
+        return (len(self.row_idx) + self.batch_size - 1) // self.batch_size
+
+    def __iter__(self):
+        n = len(self.row_idx)
+        order = (
+            torch.randperm(n, generator=self.generator)
+            if self.shuffle else None
+        )
+        if order is not None and self.device is not None:
+            order = order.to(self.device)
+
+        for start in range(0, n, self.batch_size):
+            sl = (
+                order[start : start + self.batch_size]
+                if order is not None
+                else slice(start, start + self.batch_size)
+            )
+            batch = {
+                "row_idx": self.row_idx[sl],
+                "sequence": self.sequence[sl],
+                "n": self.n[sl],
+                "k": self.k[sl],
+                "mle": self.mle[sl],
+                "log_binom": self.log_binom[sl]
+            }
+            if self.loss_weight is not None:
+                batch["loss_weight"] = self.loss_weight[sl]
+            yield batch
+
 def make_loader(
     data: EMERGeDataset,
     indices: npt.NDArray[np.int64],
     batch_size: int,
     shuffle: bool = False,
     alpha: float | None = None,
-    seed: int = 42
-) -> torch.utils.data.DataLoader:
+    seed: int = 42,
+    device: torch.device | None = None
+) -> TensorBatchLoader:
     """
-    Constructs a DataLoader over a specified dataset partition with
-    optional reproducible shuffling and frequency-tempered loss weights.
+    Constructs a batch iterator over a specified dataset partition with
+    optional reproducible shuffling, frequency-tempered loss weights, and
+    device staging.
     """
-    subset = torch.utils.data.Subset(data, indices.tolist())
-    generator = torch.Generator()
-    generator.manual_seed(seed)
-
-    weights = None
-    if alpha is not None:
-        weights = torch.ones(len(data))
-        weights[indices] = torch.from_numpy(
-            frequency_tempered_weights(
-                data.df["mle"].iloc[indices], alpha=alpha
-            )
-        )
-
-    def _collate(items):
-        batch = torch.utils.data.default_collate(items)
-        if weights is not None:
-            batch["loss_weight"] = weights[batch["row_idx"]]
-        return batch
-
-    return torch.utils.data.DataLoader(
-        subset,
+    return TensorBatchLoader(
+        data,
+        indices,
         batch_size=batch_size,
         shuffle=shuffle,
-        generator=generator,
-        collate_fn=_collate
+        alpha=alpha,
+        seed=seed,
+        device=device
     )
 
 def make_splits(
