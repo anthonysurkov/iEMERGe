@@ -16,7 +16,7 @@ import torch
 from tqdm import tqdm
 
 from .truth import make_loader, EMERGeDataset, Split
-from .model import build_model
+from .model import build_model, LOG_PHI_MAX
 from .losses import calculate_betabinom_loss
 from .cache import (
     save_ckpt,
@@ -79,8 +79,8 @@ def validate_one_epoch(
                 batch["k"],
                 batch["n"],
                 forward.get("pi"),
-                forward["mu"],
-                forward["phi"],
+                forward.get("component_mu", forward["mu"]),
+                forward.get["phi"],
                 log_binom=batch["log_binom"]
             )
             if not torch.isfinite(loss).item():
@@ -139,8 +139,8 @@ def train_one_epoch(
             batch["k"],
             batch["n"],
             forward.get("pi"),
-            forward["mu"],
-            forward["phi"],
+            forward.get("component_mu", forward["mu"]),
+            forward.get["phi"],
             sample_weight=batch.get("loss_weight"),
             log_binom=batch["log_binom"]
         )
@@ -217,8 +217,11 @@ def train_one_fold(
             verbose=verbose,
             position=progress
         )
-        phi = torch.nn.functional.softplus(model.phi_raw).item()
-        psi = 1 / (phi + 1) # overdispersion parameter
+        phi = (
+            model.log_phi.clamp(max=LOG_PHI_MAX).exp().item()
+            if model.log_phi is not None else None
+        )
+        psi = 1 / (phi + 1) if phi is not None else None
 
         history.append({
             "epoch": epoch,

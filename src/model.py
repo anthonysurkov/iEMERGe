@@ -3,6 +3,7 @@ Model blocks.
 Defines the EMERGe CNN architecture and its constituent model blocks.
 """
 
+import math
 from typing import Any
 from dataclasses import dataclass, asdict
 from collections.abc import Sequence
@@ -119,7 +120,12 @@ class OneHead(torch.nn.Module):
     (mu) through a fully connected hidden layer with ReLU activation and a
     scalar sigmoid output.
     """
-    def __init__(self, input_size: int, hidden_size: int):
+    def __init__(
+        self,
+        input_size: int,
+        hidden_size: int,
+        zero_inflated: bool = False
+    ):
         super().__init__()
         self.config = {
             "input_size": input_size,
@@ -129,14 +135,34 @@ class OneHead(torch.nn.Module):
             torch.nn.Linear(input_size, hidden_size),
             torch.nn.ReLU()
         )
-        self.head = torch.nn.Linear(hidden_size, 1)
+        self.mu_head = torch.nn.Linear(hidden_size, 1)
+        self.pi_head = (
+            torch.nn.Sequential(
+                torch.nn.Linear(hidden_size, 1),
+                torch.nn.Sigmoid()
+            )
+            if zero_inflated else None
+        )
         self.activation = torch.nn.Sigmoid()
 
     def forward(self, filters: torch.Tensor) -> dict[str, torch.Tensor]:
         """Predicts the mean editing fraction from convolutional features."""
         hidden = self.hidden(filters)
-        mu = self.activation(self.head(hidden)).squeeze(-1)
-        return {"mu": mu}
+        mu = self.activation(self.mu_head(hidden)).squeeze(-1)
+
+        if self.pi_head is None:
+            return {"mu": mu}
+
+        pi = self.pi_head(hidden).squeeze(-1)
+
+        return {
+            "mu": (1 - pi) * mu,
+            "component_mu": mu,
+            "pi": pi
+        }
+
+
+LOG_PHI_MAX = math.log(1e4)
 
 
 class EMERGeConvModel(torch.nn.Module):
@@ -152,28 +178,31 @@ class EMERGeConvModel(torch.nn.Module):
         encoder_block: torch.nn.Module,
         conv_block: torch.nn.Module,
         heads_block: torch.nn.Module,
-        phi_init: float = 1.0
+        phi_init: float | None = 1.0
     ) -> None:
         super().__init__()
 
         self.encoder_block = encoder_block
         self.conv_block = conv_block
         self.heads_block = heads_block
-        self.phi_raw = torch.nn.Parameter(
-            torch.tensor(phi_init, dtype=torch.float32)
+        self.log_phi = (
+            torch.nn.Parameter(
+                torch.tensor(math.log(phi_init), dtype=torch.float32)
+            )
+            if phi_init is not None else None
         )
 
     def forward(self, sequences: torch.Tensor) -> dict[str, torch.Tensor]: # phi
         """
         Predicts sequence-dependent mean editing fractions (mu) and returns
         the shared concentration parameter (phi), constrained to be positive
-        through a softplus transformation.
+        via exp(log_phi).
         """
         encoder_out = self.encoder_block(sequences)
         convs_out = self.conv_block(encoder_out)
         out = self.heads_block(convs_out)
-        phi = torch.nn.functional.softplus(self.phi_raw)
-        out["phi"] = phi
+        if self.log_phi is not None:
+            out["phi"] = self.log_phi.clamp(max=LOG_PHI_MAX).exp()
         return out
 
 
@@ -208,7 +237,8 @@ def build_model(spec: ModelSpec, sequence_length: int) -> EMERGeConvModel:
         conv_block=conv,
         heads_block=OneHead(
             input_size=conv.output_size(sequence_length),
-            hidden_size=spec.hidden_size
+            hidden_size=spec.hidden_size,
+            zero_inflated=(spec.likelihood == "zibb")
         ),
         phi_init=spec.phi_init
     )

@@ -20,6 +20,7 @@ class ModelSpec:
     parameterization.
     """
     preset_id: str
+    likelihood: str = "betabinom"
     conv_layers: tuple[tuple[int, int], ...] = ((32, 4), (128, 4))
     hidden_size: int = 32
     phi_init: float = 1.0 # population concentration parameter

@@ -6,6 +6,26 @@ read counts, with optional zero inflation and observation weighting.
 import torch
 
 
+def binom_logprob(
+    k: torch.Tensor,
+    n: torch.Tensor,
+    mu: torch.Tensor,
+    log_binom: torch.Tensor | None = None
+) -> torch.Tensor:
+    """
+    Computes binomial log probabilities for k edited reads out of
+    n total reads, parameterized by mean mu.
+
+    Accepts precomputed log binomial coefficients to avoid redundant
+    computation during training.
+    """
+    mu = mu.clamp(1e-6, 1 - 1e-6)
+
+    if log_binom is None:
+        log_binom = log_choose(n, k)
+
+    return log_binom + k * mu.log() + (n - k) * torch.log1p(-mu)
+
 def log_choose(n: torch.Tensor, k: torch.Tensor) -> torch.Tensor:
     """Computes the log binomial coefficient using log-gamma identities."""
     return torch.lgamma(n+1) - torch.lgamma(k+1) - torch.lgamma(n-k+1)
@@ -47,7 +67,7 @@ def calculate_betabinom_loss(
     n: torch.Tensor,
     pi: torch.Tensor | None,
     mu: torch.Tensor,
-    phi: torch.Tensor,
+    phi: torch.Tensor | None,
     sample_weight: torch.Tensor | None = None,
     log_binom: torch.Tensor | None = None
 ) -> torch.Tensor:
@@ -62,7 +82,11 @@ def calculate_betabinom_loss(
     If sample weights are provided, returns the weighted mean
     negative log-likelihood.
     """
-    bb_logprob = betabinom_logprob(k, n, mu, phi, log_binom)
+    bb_logprob = (
+        binom_logprob(k, n, mu, log_binom)
+        if phi is None
+        else betabinom_logprob(k, n, mu, phi, log_binom)
+    )
     if pi is None:
         observation_logprob = bb_logprob
     else:
@@ -102,3 +126,5 @@ def calculate_betabinom_loss(
         )
 
     return (sample_weight * per_example_loss).sum() / weight_sum
+
+
